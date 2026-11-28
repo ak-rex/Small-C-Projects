@@ -1,0 +1,11 @@
+#!/bin/sh -e
+
+# /dev/dri/hdmi-gpu for the labwc pin (etc/xdg/labwc/environment.d/cardputer-dashboard.env)
+udevadm control --reload || true
+udevadm trigger --subsystem-match=drm --action=change || true
+
+# load the unit file this package just installed before enabling/starting it
+systemctl daemon-reload
+
+systemctl enable hdmi-monitor.service
+systemctl start hdmi-monitor.service

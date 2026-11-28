@@ -1,0 +1,10 @@
+[Unit]
+Description=clockworkpi patch for audio speaker
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/audio_3.5_patch
+
+
+[Install]
+WantedBy=multi-user.target

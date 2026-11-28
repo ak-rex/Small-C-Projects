@@ -1,0 +1,8 @@
+Package: clockworkpi-audio
+Version: 1.2
+Maintainer: clockworkpi-audio <rex@linux.com>
+Architecture: arm64
+Priority: required
+Replaces: clockworkpi-audio-shutdown, clockworkpi-audio-patch
+Description: clockworkpi-audio
+ clockworkpi-audio provides 3.5mm jack and speaker switching and stopping speaker pop on shutdown.

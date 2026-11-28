@@ -1,0 +1,9 @@
+Package: cardputer-dashboard
+Version: 0.2
+Maintainer: cardputer-dashboard <rex@linux.com>
+Section: utils
+Architecture: arm64
+Priority: required
+Provides: cardputer-dashboard
+Description: Dashboard for the CradPuter Zero when HDMI is plugged in.
+

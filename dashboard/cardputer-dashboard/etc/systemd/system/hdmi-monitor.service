@@ -1,0 +1,13 @@
+[Unit]
+Description=Cardputer HDMI Hotplug Monitor
+# Not After=multi-user.target: a slow first-boot oneshot (RaspyJack provisioning) holds that target for up to an hour.
+After=systemd-user-sessions.service
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/hdmi-monitor
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

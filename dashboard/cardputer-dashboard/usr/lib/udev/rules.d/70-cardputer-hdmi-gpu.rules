@@ -1,0 +1,2 @@
+# cardputer-dashboard: stable name for the HDMI GPU (vc4), whatever card number it gets.
+SUBSYSTEM=="drm", KERNEL=="card[0-9]*", DRIVERS=="vc4-drm", SYMLINK+="dri/hdmi-gpu"

@@ -1,0 +1,2 @@
+systemctl enable clockworkpi-audio-patch clockworkpi-audio-shutdown
+systemctl start clockworkpi-audio-patch clockworkpi-audio-shutdown
