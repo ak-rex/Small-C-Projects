@@ -130,7 +130,7 @@ aarch64-linux-gnu-gcc -O2 -Wall -o cardputer-dashboard/usr/local/bin/dashboard d
 cp dashboard.raw cardputer-dashboard/usr/share/akrex/images/dashboard.raw
 
 # 3. bump Version: in cardputer-dashboard/DEBIAN/control (and add a changelog.gz entry), then build
-dpkg-deb --root-owner-group --build cardputer-dashboard cardputer-dashboard_<version>_arm64.deb
+dpkg-deb --root-owner-group --build cardputer-dashboard cardputer-dashboard.deb
 ```
 
-`--root-owner-group` makes every file owned by root in the package, whoever builds it. Install with `sudo dpkg -i cardputer-dashboard_<version>_arm64.deb`.
+`--root-owner-group` makes every file owned by root in the package, whoever builds it. Install with `sudo dpkg -i cardputer-dashboard.deb`.

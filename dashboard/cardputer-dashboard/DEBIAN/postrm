@@ -3,6 +3,5 @@
 systemctl stop hdmi-monitor.service || true
 systemctl disable hdmi-monitor.service || true
 
-# the rule file is gone; drop the hdmi-gpu link
 udevadm control --reload || true
 udevadm trigger --subsystem-match=drm --action=change || true

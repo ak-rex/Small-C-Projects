@@ -1,0 +1,294 @@
+#!/bin/bash
+
+set -u
+export LC_ALL=C
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+
+CONFIG=${FIRSTBOOT_CONFIG:-/etc/firstboot-wizard.conf}
+HOOKS_DIR=${FIRSTBOOT_HOOKS_DIR:-/etc/firstboot-wizard.d}
+DONE_FLAG=${FIRSTBOOT_DONE_FLAG:-/etc/firstboot-complete}
+DRY=${FIRSTBOOT_DRY_RUN:-0}
+
+GROUPS_WANTED=adm,dialout,cdrom,audio,users,sudo,video,games,plugdev,input,gpio,spi,i2c,netdev,render
+USER_SHELL=/bin/bash
+REPLACE_USER=
+
+log() { echo "firstboot-wizard-helper: $*" >&2; }
+fail() { echo "ERROR $*"; log "$*"; exit 1; }
+
+run() {
+    if [ "$DRY" = 1 ]; then
+        log "dry run: $*"
+        return 0
+    fi
+    "$@"
+}
+
+read_config() {
+    local line key val
+    [ -r "$CONFIG" ] || return 0
+    while IFS= read -r line || [ -n "$line" ]; do
+        line=${line%%#*}
+        [[ "$line" == *=* ]] || continue
+        key=${line%%=*}; val=${line#*=}
+        key=${key//[[:space:]]/}
+        val=${val#"${val%%[![:space:]]*}"}; val=${val%"${val##*[![:space:]]}"}
+        val=${val#\"}; val=${val%\"}
+        case "$key" in
+            groups) GROUPS_WANTED=$val ;;
+            shell)  USER_SHELL=$val ;;
+            replace_user) REPLACE_USER=$val ;;
+        esac
+    done < "$CONFIG"
+}
+
+valid_country() { [[ "$1" =~ ^[A-Z]{2}$ ]]; }
+
+set_wifi_country() {
+    local cc=$1
+    valid_country "$cc" || fail "bad country code '$cc'"
+    if command -v raspi-config >/dev/null; then
+        run raspi-config nonint do_wifi_country "$cc" >&2 || fail "raspi-config couldn't set the Wi-Fi country"
+        return 0
+    fi
+    if command -v iw >/dev/null; then
+        run iw reg set "$cc" >&2 || log "iw reg set $cc failed"
+    fi
+    if command -v rfkill >/dev/null; then
+        run rfkill unblock wifi >&2 || true
+    fi
+    if [ "$DRY" = 1 ]; then
+        log "dry run: write /etc/modprobe.d/firstboot-wizard-regdom.conf (ieee80211_regdom=$cc)"
+    else
+        echo "options cfg80211 ieee80211_regdom=$cc" > /etc/modprobe.d/firstboot-wizard-regdom.conf \
+            || fail "couldn't save the Wi-Fi country"
+    fi
+}
+
+cmd_wifi_country() {
+    local cc
+    IFS= read -r cc || true
+    set_wifi_country "$cc"
+}
+
+have_wifi() {
+    command -v nmcli >/dev/null || return 1
+    nmcli -t -f TYPE device 2>/dev/null | grep -qx wifi
+}
+
+cmd_wifi_scan() {
+    have_wifi || exit 3
+    nmcli radio wifi on >&2 2>/dev/null || true
+    nmcli device wifi rescan >/dev/null 2>&1 || true
+    sleep 4
+    nmcli -t -e yes -f IN-USE,SIGNAL,SECURITY,SSID device wifi list --rescan no 2>/dev/null \
+        || nmcli -t -e yes -f IN-USE,SIGNAL,SECURITY,SSID device wifi list \
+        || fail "nmcli couldn't list networks"
+}
+
+cmd_wifi_connect() {
+    local ssid pass hidden before after uuid
+    IFS= read -r ssid || true
+    IFS= read -r pass || true
+    IFS= read -r hidden || true
+    [ -n "$ssid" ] || fail "no network name"
+    if [ "$DRY" = 1 ]; then
+        log "dry run: nmcli device wifi connect '$ssid' (password ${#pass} chars, hidden=$hidden)"
+        return 0
+    fi
+    have_wifi || fail "no Wi-Fi adapter"
+
+    before=$(nmcli -t -f UUID connection show 2>/dev/null)
+
+    local args=(--wait 45 device wifi connect "$ssid")
+    [ -n "$pass" ] && args+=(password "$pass")
+    [ "$hidden" = 1 ] && args+=(hidden yes)
+    local out
+    if out=$(nmcli "${args[@]}" 2>&1); then
+        log "connected to '$ssid'"
+        return 0
+    fi
+    log "$out"
+    after=$(nmcli -t -f UUID connection show 2>/dev/null)
+    for uuid in $after; do
+        grep -qx "$uuid" <<< "$before" || nmcli connection delete uuid "$uuid" >/dev/null 2>&1
+    done
+    case "$out" in
+        *[Ss]ecrets*|*password*|*802-1x*|*auth*) fail "wrong password?" ;;
+        *"No network with SSID"*) fail "network not found" ;;
+        *) fail "$(tail -n1 <<< "$out" | sed 's/^Error: //')" ;;
+    esac
+}
+
+cmd_apply() {
+    local USERNAME="" PASSWORD="" COUNTRY="" TIMEZONE="" AUTOLOGIN=no LOGIN_STEP=1 SSH=no SSH_STEP=0
+    local line key val
+    while IFS= read -r line; do
+        key=${line%%=*}; val=${line#*=}
+        case "$key" in
+            USERNAME) USERNAME=$val ;;
+            PASSWORD) PASSWORD=$val ;;
+            COUNTRY) COUNTRY=$val ;;
+            TIMEZONE) TIMEZONE=$val ;;
+            AUTOLOGIN) AUTOLOGIN=$val ;;
+            LOGIN_STEP) LOGIN_STEP=$val ;;
+            SSH) SSH=$val ;;
+            SSH_STEP) SSH_STEP=$val ;;
+        esac
+    done
+
+    [[ "$USERNAME" =~ ^[a-z][-a-z0-9_]{0,31}$ ]] || fail "bad username '$USERNAME'"
+    [ -n "$PASSWORD" ] || fail "empty password"
+    [ -z "$COUNTRY" ] || valid_country "$COUNTRY" || fail "bad country '$COUNTRY'"
+    if [ -n "$TIMEZONE" ]; then
+        [[ "$TIMEZONE" =~ ^[A-Za-z0-9_+-]+(/[A-Za-z0-9_+-]+)*$ ]] && [ -f "/usr/share/zoneinfo/$TIMEZONE" ] \
+            || fail "unknown timezone '$TIMEZONE'"
+    fi
+
+    local hooks=()
+    if [ -d "$HOOKS_DIR" ]; then
+        local h
+        for h in "$HOOKS_DIR"/*; do
+            [ -f "$h" ] && [ -x "$h" ] && hooks+=("$h")
+        done
+    fi
+    local total=$(( 7 + ${#hooks[@]} )) n=0
+    step() { n=$((n + 1)); echo "STEP $n $total $*"; log "step $n/$total: $*"; }
+
+    step "Creating $USERNAME"
+    local groups=() g
+    IFS=, read -ra want <<< "$GROUPS_WANTED"
+    for g in "${want[@]}"; do
+        g=${g//[[:space:]]/}
+        [ -n "$g" ] || continue
+        if getent group "$g" >/dev/null; then groups+=("$g"); else log "no group '$g' here, skipping it"; fi
+    done
+    local glist
+    glist=$(IFS=,; echo "${groups[*]}")
+    if id "$USERNAME" >/dev/null 2>&1; then
+        [ -n "$glist" ] && { run usermod -aG "$glist" "$USERNAME" >&2 || fail "couldn't add $USERNAME to its groups"; }
+    else
+        local ids=()
+        if [ -n "$REPLACE_USER" ] && [ "$REPLACE_USER" != "$USERNAME" ] && id "$REPLACE_USER" >/dev/null 2>&1; then
+            local ouid ogid
+            ouid=$(id -u "$REPLACE_USER"); ogid=$(id -g "$REPLACE_USER")
+            run loginctl disable-linger "$REPLACE_USER" >&2 || true
+            run systemctl stop "user@$ouid.service" >&2 || true
+            run pkill -KILL -u "$REPLACE_USER" >&2 || true
+            run userdel -r "$REPLACE_USER" >&2 || fail "couldn't remove $REPLACE_USER"
+            run rm -f "/etc/sudoers.d/010_$REPLACE_USER-nopasswd"
+            ids=(-u "$ouid")
+            if [ "$DRY" = 1 ] || ! getent group "$ogid" >/dev/null; then
+                run groupadd -g "$ogid" "$USERNAME" >&2 || fail "couldn't create group $USERNAME"
+                ids+=(-g "$ogid")
+            fi
+        fi
+        run useradd -m -s "$USER_SHELL" "${ids[@]}" ${glist:+-G "$glist"} "$USERNAME" >&2 || fail "couldn't create $USERNAME"
+    fi
+
+    step "Setting the password"
+    if [ "$DRY" = 1 ]; then
+        log "dry run: chpasswd for $USERNAME"
+    else
+        printf '%s:%s\n' "$USERNAME" "$PASSWORD" | chpasswd >&2 || fail "couldn't set the password"
+    fi
+    PASSWORD=""
+
+    step "Wi-Fi country"
+    if [ -n "$COUNTRY" ]; then
+        set_wifi_country "$COUNTRY"
+    fi
+
+    step "Timezone"
+    if [ -n "$TIMEZONE" ]; then
+        if command -v raspi-config >/dev/null; then
+            run raspi-config nonint do_change_timezone "$TIMEZONE" >&2 || fail "couldn't set the timezone"
+        else
+            run ln -sf "/usr/share/zoneinfo/$TIMEZONE" /etc/localtime || fail "couldn't set the timezone"
+            run sh -c 'echo "$1" > /etc/timezone' sh "$TIMEZONE" || true
+        fi
+    fi
+
+    step "Login"
+    if [ "$LOGIN_STEP" = 1 ]; then
+        local dropin=/etc/systemd/system/getty@tty1.service.d/autologin.conf
+        if [ "$AUTOLOGIN" = yes ]; then
+            run mkdir -p "${dropin%/*}"
+            if [ "$DRY" = 1 ]; then
+                log "dry run: write $dropin (agetty --autologin $USERNAME)"
+            else
+                cat > "$dropin" <<EOF || fail "couldn't set up autologin"
+[Service]
+ExecStart=
+ExecStart=-/sbin/agetty --autologin $USERNAME --noclear %I \$TERM
+EOF
+            fi
+        else
+            run rm -f "$dropin"
+        fi
+        if [ -f /etc/lightdm/lightdm.conf ]; then
+            if [ "$AUTOLOGIN" = yes ]; then
+                run sed -i -E "s/^#?autologin-user=.*/autologin-user=$USERNAME/" /etc/lightdm/lightdm.conf
+            else
+                run sed -i -E 's/^autologin-user=.*/#autologin-user=/' /etc/lightdm/lightdm.conf
+            fi
+        fi
+    fi
+
+    step "SSH"
+    if [ "$SSH_STEP" = 1 ] && [ "$SSH" = yes ]; then
+        if command -v raspi-config >/dev/null; then
+            run raspi-config nonint do_ssh 0 >&2 || fail "couldn't turn on SSH"
+        elif systemctl cat ssh.service >/dev/null 2>&1; then
+            run systemctl enable --now ssh.service >&2 || fail "couldn't turn on SSH"
+        else
+            log "openssh-server isn't installed, skipping SSH"
+        fi
+    fi
+
+    export USERNAME COUNTRY TIMEZONE AUTOLOGIN SSH
+    local h
+    for h in "${hooks[@]}"; do
+        step "Running ${h##*/}"
+        if [ "$DRY" = 1 ]; then
+            log "dry run: $h"
+        else
+            "$h" >&2 || fail "${h##*/} failed"
+        fi
+    done
+
+    step "Finishing"
+    run touch "$DONE_FLAG" || fail "couldn't write $DONE_FLAG"
+    if [ "$DRY" != 1 ] && command -v systemctl >/dev/null; then
+        systemctl disable firstboot-wizard.service >/dev/null 2>&1 || true
+        systemctl daemon-reload >/dev/null 2>&1 || true
+    fi
+    run sync
+    echo "DONE"
+}
+
+cmd_finish() {
+    local how=$1
+    if [ "$DRY" = 1 ]; then
+        log "dry run: remove the firstboot-wizard package, then $how"
+        return 0
+    fi
+    if [ -e "$DONE_FLAG" ] && dpkg-query -W -f='${Status}' firstboot-wizard 2>/dev/null | grep -q ' installed$'; then
+        dpkg --purge firstboot-wizard >&2 || log "couldn't remove the firstboot-wizard package"
+    fi
+    if [ "$how" = reboot ]; then
+        systemctl --no-block reboot 2>/dev/null || reboot
+    else
+        systemctl --no-block start getty@tty1.service 2>/dev/null || true
+    fi
+}
+
+read_config
+case "${1:-}" in
+    wifi-country) cmd_wifi_country ;;
+    wifi-scan)    cmd_wifi_scan ;;
+    wifi-connect) cmd_wifi_connect ;;
+    apply)        cmd_apply ;;
+    finish)       cmd_finish "${2:-reboot}" ;;
+    *) echo "usage: $0 wifi-country|wifi-scan|wifi-connect|apply|finish [reboot|exit]" >&2; exit 2 ;;
+esac

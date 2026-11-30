@@ -1,0 +1,10 @@
+Package: firstboot-wizard
+Version: 0.3
+Maintainer: firstboot-wizard <rex@linux.com>
+Section: admin
+Architecture: arm64
+Priority: required
+Depends: libc6, passwd, tzdata
+Recommends: network-manager, kbd
+Provides: firstboot-wizard
+Description: Graphical first-boot setup wizard for the Cardputer Zero and uConsole.

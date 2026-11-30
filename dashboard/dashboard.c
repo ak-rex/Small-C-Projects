@@ -13,7 +13,6 @@
 
 static uint16_t fb[WIDTH * HEIGHT];
 
-/* set by SIGTERM/SIGINT/SIGHUP (hdmi-monitor stops us with pkill): finish up and blank the panel */
 static volatile sig_atomic_t stop;
 
 static void on_stop(int sig)
@@ -22,8 +21,6 @@ static void on_stop(int sig)
     stop = 1;
 }
 
-/* tty1's blinking cursor would draw over the dashboard when no desktop has the console
- * (same /dev/tty1 the applaunch and hdmi-monitor scripts use) */
 static void console_cursor(int on)
 {
     const char *seq = on ? "\033[?25h" : "\033[?25l";
@@ -32,7 +29,6 @@ static void console_cursor(int on)
     if (t < 0)
         return;
     if (write(t, seq, strlen(seq)) < 0) {
-        /* nothing to do: the cursor just stays as it was */
     }
     close(t);
 }
@@ -110,8 +106,6 @@ void draw_raw_image(int x, int y, int w, int h, const char *path)
     fclose(f);
 }
 
-/* First power supply whose type is "Battery" (the bq27220 fuel gauge): capacity in %, status text.
- * *cap stays -1 if there is none. */
 static void read_battery(int *cap, char *status, size_t n)
 {
     DIR *d = opendir("/sys/class/power_supply");
@@ -177,7 +171,6 @@ int main(void)
 
     console_cursor(0);
 
-    /* no SA_RESTART: a signal cuts the wait between frames short */
     {
         struct sigaction sa;
 
@@ -195,7 +188,6 @@ int main(void)
         FILE *p;
         char buf[128];
 
-        /* CPU usage */
         static unsigned long long last_total = 0;
         static unsigned long long last_idle = 0;
 
@@ -227,7 +219,6 @@ int main(void)
             last_idle = idle_total;
         }
 
-        /* RAM usage */
         FILE *mf = fopen("/proc/meminfo", "r");
         if (mf) {
             long total = 0, available = 0;
@@ -257,7 +248,6 @@ int main(void)
                      total_mb);
         }
 
-        /* Disk usage */
         struct statvfs vfs;
         if (statvfs("/", &vfs) == 0) {
             unsigned long long total_bytes =
@@ -276,7 +266,6 @@ int main(void)
                      used_gb, total_gb);
 	}
 
-        /* local IP */
         strcpy(lan, "LAN: N/A");
         p = popen("hostname -I | awk '{print $1}'", "r");
         if (p) {
@@ -287,7 +276,6 @@ int main(void)
             pclose(p);
         }
 
-        /* public IP */
         strcpy(wan, "WAN: N/A");
         p = popen("curl -4 -s --max-time 2 ifconfig.me", "r");
         if (p) {
@@ -300,7 +288,6 @@ int main(void)
 
 
 
-        /* battery: the font has uppercase only, so CHG / FULL */
         {
             char bstat[32];
 
@@ -328,16 +315,14 @@ int main(void)
         draw_string(6, 136, "   UNPLUG HDMI", rgb565(255,255,255));
         draw_string(6, 151, "FOR HANDHELD MODE", rgb565(255,255,255));
         if (stop)
-            break;      /* told to quit while gathering stats: don't draw another frame */
+            break;      
         lseek(fd, 0, SEEK_SET);
         write(fd, fb, sizeof(fb));
 
-        /* 5 s between frames, but quit within 0.1 s of a signal */
         for (int i = 0; i < 50 && !stop; i++)
             usleep(100000);
     }
 
-    /* last thing: blank the panel so no dashboard pixels are left behind */
     clear(rgb565(0, 0, 0));
     lseek(fd, 0, SEEK_SET);
     write(fd, fb, sizeof(fb));

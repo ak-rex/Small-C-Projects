@@ -1,0 +1,38 @@
+#!/bin/bash
+LOG=${FAKE_LOG:-/dev/null}
+case "$1" in
+    wifi-country)
+        read -r cc; echo "wifi-country $cc" >> "$LOG"
+        [ "$cc" = AQ ] && { echo "ERROR no regulatory rules"; exit 1; }
+        exit 0 ;;
+    wifi-scan)
+        echo "wifi-scan" >> "$LOG"
+        [ -n "$FAKE_NO_WIFI" ] && exit 3
+        sleep 1
+        cat <<'NETS'
+:72:WPA2:Home\:Net
+:40:WPA1 WPA2:Neighbour 5G
+:85:WPA2:Home\:Net
+:55::CoffeeShop
+:30:WPA3:Caf\\é
+:20:WPA2:
+NETS
+        exit 0 ;;
+    wifi-connect)
+        read -r ssid; read -r pass; read -r hidden
+        echo "wifi-connect ssid=[$ssid] passlen=${#pass} hidden=$hidden" >> "$LOG"
+        sleep 0.5
+        if [ "$pass" = goodpass1 ] || [ -z "$pass" ]; then exit 0; fi
+        echo "ERROR wrong password?"; exit 1 ;;
+    apply)
+        echo "apply dry=${FIRSTBOOT_DRY_RUN:-0}" >> "$LOG"
+        while IFS= read -r l; do
+            case "$l" in PASSWORD=*) p=${l#PASSWORD=}; echo "apply PASSWORD len=${#p}" >> "$LOG" ;;
+                         *) echo "apply $l" >> "$LOG" ;; esac
+        done
+        for i in 1 2 3 4 5 6 7; do echo "STEP $i 7 Fake step $i"; sleep 0.15; done
+        [ -n "$FAKE_APPLY_FAIL" ] && { echo "ERROR useradd: fake failure"; exit 1; }
+        echo DONE; exit 0 ;;
+    finish) echo "finish $2" >> "$LOG"; exit 0 ;;
+esac
+exit 2

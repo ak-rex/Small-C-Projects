@@ -1,7 +1,6 @@
 [Unit]
 Description=Cardputer HDMI Hotplug Monitor
-# Not After=multi-user.target: a slow first-boot oneshot (RaspyJack provisioning) holds that target for up to an hour.
-After=systemd-user-sessions.service
+After=multi-user.target
 
 [Service]
 Type=simple

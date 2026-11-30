@@ -1,10 +1,12 @@
 [Unit]
 Description=clockworkpi patch for audio speaker
+After=sound.target
 
 [Service]
 Type=simple
 ExecStart=/usr/local/bin/audio_3.5_patch
-
+ExecStopPost=/usr/bin/pinctrl set 11 dl
+KillMode=mixed
 
 [Install]
 WantedBy=multi-user.target

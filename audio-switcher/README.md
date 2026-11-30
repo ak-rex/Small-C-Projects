@@ -17,6 +17,7 @@ Two GPIO pins, driven through the Raspberry Pi `pinctrl` tool:
 2. Then, once a second, it reads `pinctrl 10`:
    - GPIO10 **low** → speaker **on** (`pinctrl set 11 op dh`)
    - GPIO10 **high** → speaker **off** (`pinctrl set 11 op dl`)
+3. On SIGTERM or SIGINT (shutdown, reboot, `systemctl stop`, Ctrl+C) it turns the speaker off (`pinctrl set 11 op dl`) and exits, so the speaker doesn't pop at shutdown. The handler only sets a flag; the main loop does the work, and the signal cuts the 1-second sleep short.
 
 It matches `pinctrl`'s exact output line (for example `10: ip    pn | lo // GPIO10 = input`), like the Python original did. If a future `pinctrl` changes its output format, the switch will stop reacting, and that string match is the first place to look.
 
@@ -53,10 +54,13 @@ As a service, the way the package runs it (`/etc/systemd/system/clockworkpi-audi
 ```ini
 [Unit]
 Description=clockworkpi patch for audio speaker
+After=sound.target
 
 [Service]
 Type=simple
 ExecStart=/usr/local/bin/audio_3.5_patch
+ExecStopPost=/usr/bin/pinctrl set 11 dl
+KillMode=mixed
 
 [Install]
 WantedBy=multi-user.target
@@ -67,6 +71,10 @@ sudo install -m 755 audio_3.5_patch /usr/local/bin/
 sudo systemctl enable --now clockworkpi-audio-patch
 ```
 
+- `After=sound.target`: at shutdown, systemd stops units in reverse order, so the switcher stops (and the speaker goes off) before audio goes down.
+- `KillMode=mixed`: only the program gets SIGTERM, so a `pinctrl` call that's running finishes instead of being killed.
+- `ExecStopPost`: runs after the program exits however it exits, so the speaker still goes off at shutdown if the program crashed.
+
 ## Files
 
 | File | What it is |
@@ -76,20 +84,19 @@ sudo systemctl enable --now clockworkpi-audio-patch
 
 ## How it's packaged
 
-It ships in the **clockworkpi-audio** package (version 1.2, arm64) together with `clockworkpi-audio-shutdown`. That's a small service whose stop action runs `pinctrl set 11 dl`, which switches the speaker off at shutdown so it doesn't pop. The package's GPL-3.0 copyright files are under `usr/share/doc/`.
+It ships in the **clockworkpi-audio** package (version 1.3, arm64) as one service. Up to 1.2 there was a second service, `clockworkpi-audio-shutdown`, whose stop action ran a bash script (`pinctrl set 11 dl`). Since 1.3 the program does that itself on SIGTERM, plus the unit's `ExecStopPost`, so the second service and the script are gone. On an upgrade from 1.2, `preinst` stops and disables the old service. The package's GPL-3.0 copyright file is under `usr/share/doc/`.
 
 ```
 clockworkpi-audio/
 ├── DEBIAN/
 │   ├── control                  package name, version, arch (arm64); replaces the old split packages
-│   └── postinst                 enable + start both services
+│   ├── preinst                  on upgrade from 1.2: stop + disable the old shutdown service
+│   └── postinst                 daemon-reload, enable + (re)start the switcher
 ├── etc/systemd/system/
-│   ├── clockworkpi-audio-patch.service      runs the switcher
-│   └── clockworkpi-audio-shutdown.service   speaker off at shutdown
+│   └── clockworkpi-audio-patch.service      runs the switcher; speaker off when it stops
 └── usr/
     ├── local/bin/audio_3.5_patch            the compiled program (static arm64)
-    ├── local/bin/clockworkpi-audio-shutdown.sh
-    └── share/doc/clockworkpi-audio-{patch,shutdown}/copyright
+    └── share/doc/clockworkpi-audio-patch/copyright
 ```
 
 Keep anything that isn't meant to be installed (like source code) **out of** `clockworkpi-audio/`. `dpkg-deb` packages everything in that folder and installs it at the same path on the device.
@@ -103,7 +110,7 @@ From this folder:
 aarch64-linux-gnu-gcc -O2 -Wall -static -o clockworkpi-audio/usr/local/bin/audio_3.5_patch audio_3.5_patch.c
 
 # 2. bump Version: in clockworkpi-audio/DEBIAN/control, then build
-dpkg-deb --root-owner-group --build clockworkpi-audio clockworkpi-audio_<version>_arm64.deb
+dpkg-deb --root-owner-group --build clockworkpi-audio clockworkpi-audio.deb
 ```
 
-`--root-owner-group` makes every file owned by root in the package, whoever builds it. Install with `sudo dpkg -i clockworkpi-audio_<version>_arm64.deb`.
+`--root-owner-group` makes every file owned by root in the package, whoever builds it. Install with `sudo dpkg -i clockworkpi-audio.deb`.

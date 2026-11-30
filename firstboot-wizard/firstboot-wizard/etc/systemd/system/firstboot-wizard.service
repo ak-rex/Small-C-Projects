@@ -1,0 +1,26 @@
+[Unit]
+Description=First boot setup wizard
+Documentation=man:firstboot-wizard(8)
+ConditionPathExists=!/etc/firstboot-complete
+After=systemd-user-sessions.service plymouth-quit-wait.service systemd-vconsole-setup.service
+After=console-setup.service keyboard-setup.service m5stack-keymap.service NetworkManager.service
+Before=getty@tty1.service display-manager.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+ExecStartPre=-/usr/bin/chvt 1
+ExecStart=/usr/sbin/firstboot-wizard
+StandardInput=tty
+StandardOutput=journal
+StandardError=journal
+TTYPath=/dev/tty1
+TTYReset=yes
+TTYVHangup=yes
+TimeoutStartSec=infinity
+RemainAfterExit=no
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

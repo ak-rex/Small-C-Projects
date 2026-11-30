@@ -1,2 +1,5 @@
-systemctl enable clockworkpi-audio-patch clockworkpi-audio-shutdown
-systemctl start clockworkpi-audio-patch clockworkpi-audio-shutdown
+#!/bin/sh
+set -e
+systemctl daemon-reload || true
+systemctl enable clockworkpi-audio-patch
+systemctl restart clockworkpi-audio-patch || true

@@ -1,0 +1,5 @@
+#!/bin/sh
+set -e
+mkdir -p /etc/firstboot-wizard.d
+systemctl daemon-reload || true
+systemctl reenable firstboot-wizard.service

@@ -1,0 +1,6 @@
+#!/bin/sh
+set -e
+if [ "$1" = "upgrade" ] && [ -e /etc/systemd/system/clockworkpi-audio-shutdown.service ]; then
+	systemctl stop clockworkpi-audio-shutdown || true
+	systemctl disable clockworkpi-audio-shutdown || true
+fi

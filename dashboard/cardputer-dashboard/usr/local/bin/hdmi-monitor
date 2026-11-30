@@ -2,12 +2,10 @@
 
 APP_PID_FILE="/run/applaunch-was-running"
 
-# The desktop moves the console to its own VT when it starts; draw the dashboard after that (max 3 s).
 wait_for_desktop() {
     for i in $(seq 1 15); do [ "$(fgconsole 2>/dev/null)" != "1" ] && break; sleep 0.2; done
 }
 
-# Get tty1's prompt back without a fake keypress: a one-row resize makes the shell redraw it.
 redraw_prompt() {
     R=$(stty -F /dev/tty1 size 2>/dev/null | cut -d" " -f1)
     if [ -n "$R" ] && [ "$R" -gt 1 ]; then
@@ -19,7 +17,6 @@ redraw_prompt() {
 
 LAST=$(cat /sys/class/drm/card0-HDMI-A-1/status 2>/dev/null)
 
-# Booted with HDMI already in: desktop on HDMI and the dashboard on the panel, same as a hot-plug.
 if [ "$LAST" = "connected" ]; then
     systemctl start lightdm
     wait_for_desktop
@@ -49,7 +46,6 @@ while true; do
 
             wait_for_desktop
 
-#            cat /usr/share/raspberrypi-artwork/hdmi-splash.raw > /dev/fb0
 	     /usr/local/bin/dashboard  > /dev/fb0 &
 
         fi
@@ -60,10 +56,8 @@ while true; do
 
             pkill dashboard
 
-            # let the dashboard blank the panel before the console is cleared
             for i in $(seq 1 30); do pgrep -x dashboard >/dev/null || break; sleep 0.1; done
 
-            # console first, desktop shutdown after: lightdm takes 3-10 s to stop
             chvt 1
 
             TERM=linux clear >/dev/tty1
@@ -72,8 +66,6 @@ while true; do
 
             systemctl stop --no-block lightdm
 
-            # once the desktop has fully stopped (3-10 s), make sure tty1 is up and redraw the prompt again
-            # (not when the launcher is coming back: it owns the screen then)
             RELAUNCH=0; [ -f "$APP_PID_FILE" ] && RELAUNCH=1
             (
                 for i in $(seq 1 100); do systemctl is-active -q lightdm || break; sleep 0.2; done
