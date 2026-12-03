@@ -4,7 +4,7 @@ A graphical first-boot setup wizard written in C with [LVGL](https://lvgl.io) (v
 
 It replaces the bash/whiptail `firstboot` of the Cardputer Zero image and makes the same system changes, plus a few fixes (see [Compared to the bash wizard](#compared-to-the-bash-wizard)).
 
-**Status: 0.3. Earlier builds ran on the Cardputer; `replace_user`, the SSH step and the self-removal are tested in dry run and headless only.**
+**Status: 0.4. 0.3 ran on the Cardputer (setup, `replace_user`, SSH); the 0.4 self-removal is tested in dry run only.**
 
 ## The steps
 
@@ -27,7 +27,7 @@ Country, timezone, Wi-Fi, login and SSH can be switched off in the config. Wi-Fi
 
 ## How it runs
 
-`firstboot-wizard.service` starts it on **tty1 at boot**, after the console keymap and before the login prompt and the display manager (`Before=getty@tty1.service display-manager.service`). It runs every boot until `/etc/firstboot-complete` exists, and if it exits before setup is done (a crash, an error) systemd starts it again 3 s later (`Restart=on-failure`). Until that file exists, tty1 gets no login prompt at all (`getty@tty1.service.d/firstboot-wizard.conf`: `ConditionPathExists=/etc/firstboot-complete`), so there's no way past setup. The last setup step writes that file and disables the unit; then the wizard hands off to `helper finish`, which **purges the firstboot-wizard package** (unit, getty gate, helper, binary, config) and reboots (or, with `finish=exit`, starts tty1's login prompt).
+`firstboot-wizard.service` starts it on **tty1 at boot**, after the console keymap and before the login prompt and the display manager (`Before=getty@tty1.service display-manager.service`). It runs every boot until `/etc/firstboot-complete` exists, and if it exits before setup is done (a crash, an error) systemd starts it again 3 s later (`Restart=on-failure`). Until that file exists, tty1 gets no login prompt at all (`getty@tty1.service.d/firstboot-wizard.conf`: `ConditionPathExists=/etc/firstboot-complete`), so there's no way past setup. The last setup step writes that file and disables the unit; then the wizard hands off to `helper finish`, which starts a separate `firstboot-wizard-remove` unit (`systemd-run`) that waits for the wizard to exit, **purges the firstboot-wizard package** (unit, getty gate, helper, binary, config) and reboots (or, with `finish=exit`, starts tty1's login prompt).
 
 - **Screen:** LVGL's fbdev driver on `/dev/fb0`. It uses the panel's own pixel format (RGB565 on the Cardputer, 32-bit on the uConsole). `rotation=` turns the picture in software, clockwise like `fbcon=rotate:N`.
 - **Scaling:** every size comes from the screen's short side. Fonts are 24/14/12 px up to 240, 32/20/16 up to 480, 48/28/20 up to 800. Small screens drop the big titles on list screens. Lists draw only the rows that fit, so a 400-zone list is as fast as a 2-item one.
@@ -47,7 +47,7 @@ All system changes are in a shell script, `/usr/libexec/firstboot-wizard/firstbo
 | `wifi-scan` | `nmcli` rescan + list (exit 3 = no Wi-Fi adapter or no NetworkManager) |
 | `wifi-connect` | `nmcli device wifi connect` (with `hidden yes` for hidden networks). A failed try deletes the profile nmcli saved, so a retry isn't stuck with the wrong password |
 | `apply` | 1 `useradd -m` in the configured groups that **exist** here; with `replace_user`, that user is removed first and the new one gets its UID/GID · 2 `chpasswd` · 3 the Wi-Fi country again (so it sticks even if Wi-Fi was skipped) · 4 timezone (`raspi-config`, else `/etc/localtime` + `/etc/timezone`) · 5 tty1 autologin drop-in and lightdm `autologin-user` · 6 SSH on, if picked (left alone otherwise; skipped with a log line if openssh-server isn't installed) · 7 hooks · last: `/etc/firstboot-complete`, disable the unit |
-| `finish reboot\|exit` | `dpkg --purge firstboot-wizard` once the flag exists, then `systemctl reboot` (or start `getty@tty1` for `exit`). Nothing in a dry run |
+| `finish reboot\|exit` | once the flag exists, a `systemd-run` unit ordered after the wizard runs `dpkg --purge firstboot-wizard`, then `systemctl reboot` (or starts `getty@tty1` for `exit`). Nothing in a dry run |
 
 `apply` is safe to retry: if a later step fails, the user already exists and gets its groups and password set again.
 
@@ -178,6 +178,7 @@ Same system changes, and also:
 
 ## Changelog
 
+- **0.4** (2026-11-29): the self-removal runs in its own `systemd-run` unit after the wizard exits. In 0.3 it ran inside the wizard's unit, and when dpkg removed the unit file systemd timed the unit out and killed dpkg halfway, leaving the package half-removed and no reboot.
 - **0.3** (2026-11-29): can't be skipped any more: Ctrl+C is ignored (except in a dry run), the unit restarts the wizard if it exits early, and tty1 has no login prompt until setup is done. New SSH step (off by default). After a finished setup the package purges itself. Purging no longer deletes the Wi-Fi country file.
 - **0.2** (2026-11-29): `replace_user` (default `pi`): the new user takes that user's UID/GID and the old user is removed in the same setup step, so the Cardputer image no longer needs `delete-pi-user.service`. The example hook and `/etc/primary-user` are gone.
 - **0.1** (2026-11-29): the full wizard, helper, config file, hooks, systemd unit, dry run, rotation, tests and the deb. Under `sudo` the console no longer shows through (it uses the VT in front), all output goes to `/var/log/firstboot-wizard.log` while on screen, and the default name is `device`.

@@ -273,8 +273,15 @@ cmd_finish() {
         log "dry run: remove the firstboot-wizard package, then $how"
         return 0
     fi
+    local after="systemctl reboot"
+    [ "$how" = reboot ] || after="systemctl start getty@tty1.service"
     if [ -e "$DONE_FLAG" ] && dpkg-query -W -f='${Status}' firstboot-wizard 2>/dev/null | grep -q ' installed$'; then
-        dpkg --purge firstboot-wizard >&2 || log "couldn't remove the firstboot-wizard package"
+        if systemd-run --quiet --no-block --collect --unit=firstboot-wizard-remove \
+            --property=After=firstboot-wizard.service \
+            /bin/sh -c "dpkg --purge firstboot-wizard; $after"; then
+            return 0
+        fi
+        log "couldn't start the firstboot-wizard package removal"
     fi
     if [ "$how" = reboot ]; then
         systemctl --no-block reboot 2>/dev/null || reboot

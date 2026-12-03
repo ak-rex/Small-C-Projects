@@ -1,5 +1,5 @@
 Package: firstboot-wizard
-Version: 0.3
+Version: 0.4
 Maintainer: firstboot-wizard <rex@linux.com>
 Section: admin
 Architecture: arm64
